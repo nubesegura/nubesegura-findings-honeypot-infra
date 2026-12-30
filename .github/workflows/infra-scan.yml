@@ -15,7 +15,7 @@ permissions:
 
 env:
   RULES_REPOSITORY: nubesegura/nubesegura-checkov-custom-rules
-  RULES_COMMIT: d9f80188e73f9764d5b4ab705a9747c0d7f48099
+  RULES_REF: main # always the newest rules, on purpose: a fixed version hides new controls
 
 jobs:
   report:
@@ -36,7 +36,7 @@ jobs:
         continue-on-error: true
         with:
           repository: ${{ env.RULES_REPOSITORY }}
-          ref: ${{ env.RULES_COMMIT }}
+          ref: ${{ env.RULES_REF }}
           token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
           path: checkov-custom-rules
           persist-credentials: false
