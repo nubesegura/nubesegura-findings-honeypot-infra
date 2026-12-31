@@ -1,0 +1,137 @@
+# The findings of this repository are on purpose: a red run is expected until they are accepted in the portal.
+# The strict jobs ask a wrong address: no exception counts, so their check stays red also after that.
+name: findings-check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/findings-check.yml]
+
+permissions:
+  contents: read
+
+env:
+  RULES_REPOSITORY: nubesegura/nubesegura-checkov-custom-rules
+  RULES_REF: main # always the newest rules, on purpose: a fixed version hides new controls
+
+jobs:
+  accepted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    outputs:
+      exceptions: ${{ steps.ask.outputs.exceptions }}
+    steps:
+      - id: ask
+        uses: nubesegura/nubesegura-findings-tracker@66e0ff25519f22abb1cd4dd1056f6c0a2e05112f # main
+        env:
+          FINDINGS_INGEST_URL: ${{ secrets.FINDINGS_INGEST_URL }}
+        with:
+          tool: checkov
+          mode: ask
+
+  check:
+    needs: accepted
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.RULES_REPOSITORY }}
+          ref: ${{ env.RULES_REF }}
+          token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
+          path: checkov-custom-rules
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /rules/
+            /rule_support/
+            /docs/rules/
+            /requirements.txt
+      - name: Stop if the exceptions file of the rules reached the runner
+        run: test -z "$(find . -path './checkov-custom-rules/*' -name exceptions.yaml)"
+      - uses: nubesegura/nubesegura-findings-tracker@66e0ff25519f22abb1cd4dd1056f6c0a2e05112f # main
+        with:
+          tool: checkov
+          mode: check
+          answer: ${{ needs.accepted.outputs.exceptions }}
+          repository: app
+          rules: checkov-custom-rules
+          folders: templates
+          environment: prod
+
+  # The strict case needs the same two jobs: the token of the rules and `id-token: write` stay apart.
+  # Expected: exit 1 with the warning `no_answer`, and no finding accepted.
+  strict-accepted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    outputs:
+      exceptions: ${{ steps.ask.outputs.exceptions }}
+    steps:
+      - id: ask
+        uses: nubesegura/nubesegura-findings-tracker@66e0ff25519f22abb1cd4dd1056f6c0a2e05112f # main
+        env:
+          FINDINGS_INGEST_URL: https://portal.invalid/reports
+        with:
+          tool: checkov
+          mode: ask
+
+  strict:
+    needs: strict-accepted
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.RULES_REPOSITORY }}
+          ref: ${{ env.RULES_REF }}
+          token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
+          path: checkov-custom-rules
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /rules/
+            /rule_support/
+            /docs/rules/
+            /requirements.txt
+      - name: Stop if the exceptions file of the rules reached the runner
+        run: test -z "$(find . -path './checkov-custom-rules/*' -name exceptions.yaml)"
+      - id: strict
+        uses: nubesegura/nubesegura-findings-tracker@66e0ff25519f22abb1cd4dd1056f6c0a2e05112f # main
+        with:
+          tool: checkov
+          mode: check
+          answer: ${{ needs.strict-accepted.outputs.exceptions }}
+          repository: app
+          rules: checkov-custom-rules
+          folders: templates
+          environment: prod
+      - name: State how the strict check ended
+        if: always()
+        env:
+          OUTCOME: ${{ steps.strict.outcome }}
+        run: |
+          echo "The strict check ended as: $OUTCOME. Its exit code is in the error line of that step."
+          if [[ $OUTCOME == success ]]; then
+            echo "::error::It passed with a wrong address: the check is not strict."
+            exit 1
+          fi
